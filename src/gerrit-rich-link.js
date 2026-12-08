@@ -246,19 +246,7 @@
                 return;
             }
 
-            const linkText = `${commitId} - ${commitTitle}`;
-            const htmlLink = `<a href="${escapeHtmlAttribute(shortURL)}">${escapeHtmlText(useFakeDot(linkText))}</a>`;
-            const markdownLink = `[${escapeMarkdown(linkText)}](${escapeMarkdownUrl(shortURL)})`;
-
-            console.log('htmlLink', htmlLink);
-            console.log('markdownLink', markdownLink);
-
-            await navigator.clipboard.write([
-                new ClipboardItem({
-                    'text/html': new Blob([htmlLink], {type: 'text/html'}),
-                    'text/plain': new Blob([markdownLink], {type: 'text/plain'})
-                })
-            ]);
+            const markdownLink = await copyRichGerritLink(commitId, commitTitle, shortURL);
 
             console.log('✅ Rich link copied');
             showCopyConfirmation(markdownLink);
@@ -266,6 +254,19 @@
         } catch (err) {
             console.error('❌ Clipboard error:', err);
         }
+    }
+
+    async function copyRichGerritLink(changeNumber, title, url) {
+        const linkText = `${changeNumber} - ${title}`;
+        const htmlLink = `<a href="${escapeHtmlAttribute(url)}">${escapeHtmlText(useFakeDot(linkText))}</a>`;
+        const markdownLink = `[${escapeMarkdown(linkText)}](${escapeMarkdownUrl(url)})`;
+        await navigator.clipboard.write([
+            new ClipboardItem({
+                'text/html': new Blob([htmlLink], {type: 'text/html'}),
+                'text/plain': new Blob([markdownLink], {type: 'text/plain'})
+            })
+        ]);
+        return markdownLink;
     }
 
     let copyConfirmation = null;
@@ -477,30 +478,37 @@
             borderRadius: '6px', boxShadow: '0 4px 12px rgba(0,0,0,.2)',
             font: '13px Arial, sans-serif'
         });
-        const item = document.createElement('button');
-        item.type = 'button';
-        item.setAttribute('role', 'menuitem');
-        item.textContent = 'Copy Markdown link';
-        Object.assign(item.style, {
-            display: 'block', border: '0', borderRadius: '3px', padding: '8px 12px',
-            background: 'transparent', color: 'inherit', cursor: 'pointer',
-            font: 'inherit', textAlign: 'left', whiteSpace: 'nowrap'
+        function addMenuItem(label, copy) {
+            const item = document.createElement('button');
+            item.type = 'button';
+            item.setAttribute('role', 'menuitem');
+            item.textContent = label;
+            Object.assign(item.style, {
+                display: 'block', width: '100%', border: '0', borderRadius: '3px', padding: '8px 12px',
+                background: 'transparent', color: 'inherit', cursor: 'pointer',
+                font: 'inherit', textAlign: 'left', whiteSpace: 'nowrap'
+            });
+            item.addEventListener('mouseenter', () => { item.style.background = '#e8f0fe'; });
+            item.addEventListener('mouseleave', () => { item.style.background = 'transparent'; });
+            item.addEventListener('click', async () => {
+                try {
+                    const copiedValue = await copy();
+                    closeContextMenu();
+                    showCopyConfirmation(copiedValue);
+                } catch (error) {
+                    console.error('Could not copy link:', error);
+                    item.textContent = 'Copy failed — try again';
+                }
+            });
+            menu.appendChild(item);
+            return item;
+        }
+        const item = addMenuItem('Copy Markdown link', () =>
+            copyRichGerritLink(change.changeNumber, change.title, change.url));
+        addMenuItem('Copy link', async () => {
+            await navigator.clipboard.writeText(change.url);
+            return change.url;
         });
-        item.addEventListener('mouseenter', () => { item.style.background = '#e8f0fe'; });
-        item.addEventListener('mouseleave', () => { item.style.background = 'transparent'; });
-        item.addEventListener('click', async () => {
-            const label = `${change.changeNumber} - ${change.title}`;
-            const markdown = `[${escapeMarkdown(label)}](${escapeMarkdownUrl(change.url)})`;
-            try {
-                await navigator.clipboard.writeText(markdown);
-                closeContextMenu();
-                showCopyConfirmation(markdown);
-            } catch (error) {
-                console.error('Could not copy Markdown link:', error);
-                item.textContent = 'Copy failed — try again';
-            }
-        });
-        menu.appendChild(item);
         document.body.appendChild(menu);
         contextMenu = menu;
         menu.style.left = `${Math.max(0, Math.min(event.clientX, window.innerWidth - menu.offsetWidth))}px`;

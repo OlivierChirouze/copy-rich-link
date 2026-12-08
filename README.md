@@ -4,7 +4,7 @@ This repository contains two Tampermonkey userscripts that inject a small button
 
 ## Scripts
 - `src/gerrit-rich-link.js`  
-  Injects a copy button on Gerrit change view pages and a Markdown link menu on change links in lists and related changes.
+  Injects a copy button on Gerrit change view pages and a link-copy menu on change links in lists and related changes. Both copy rich HTML and Markdown.
 
 - `src/jira-confluence-rich-link.js`  
   Injects copy buttons for Jira issue view (main and popup) and Confluence pages. Copies issue/page title and URL as HTML and plain text. Adds per-heading copy buttons in Confluence.
@@ -14,7 +14,7 @@ This repository contains two Tampermonkey userscripts that inject a small button
 - Small icon-only button injected next to titles or sidebar elements.
 - Keyboard shortcut: Ctrl + Shift + C triggers the copy action when the button is present.
 - Works with pages that use Shadow DOM (best-effort).
-- On Gerrit change links, right-click and choose **Copy Markdown link**. Hold Shift while right-clicking to use the browser’s native menu.
+- On Gerrit change links, right-click and choose **Copy Markdown link** for a rich link or **Copy link** for the URL alone. Hold Shift while right-clicking to use the browser’s native menu.
 - Gerrit shows a brief confirmation with the copied Markdown link.
 
 ## Requirements

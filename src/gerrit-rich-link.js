@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Gerrit Copy Rich Link with Commit Title
 // @namespace    http://tampermonkey.net/
-// @version      1.3
-// @description  Adds an icon-only button and Ctrl+Shift+C shortcut to copy the current Gerrit change as HTML plus Markdown plain text.
+// @version      1.4
+// @description  Copy rich links to the current change and Markdown links from change lists and relation chains.
 // @author       Olivier Chirouze
 // @match        https://review.*.in/*
 // @grant        none
@@ -261,10 +261,39 @@
             ]);
 
             console.log('✅ Rich link copied');
+            showCopyConfirmation(markdownLink);
             flashButton(button, successEmoji);
         } catch (err) {
             console.error('❌ Clipboard error:', err);
         }
+    }
+
+    let copyConfirmation = null;
+    let copyConfirmationTimer = null;
+
+    function showCopyConfirmation(value) {
+        if (!copyConfirmation) {
+            copyConfirmation = document.createElement('div');
+            copyConfirmation.setAttribute('role', 'status');
+            copyConfirmation.setAttribute('aria-live', 'polite');
+            Object.assign(copyConfirmation.style, {
+                position: 'fixed', top: '16px', left: '50%',
+                transform: 'translateX(-50%)', zIndex: '2147483647',
+                boxSizing: 'border-box', width: 'max-content', maxWidth: 'min(90vw, 680px)',
+                padding: '12px 16px', border: '1px solid #dadce0',
+                borderRadius: '8px', background: '#fff', color: '#202124',
+                boxShadow: '0 4px 16px rgba(0,0,0,.2)',
+                font: '13px/1.4 Arial, sans-serif', overflowWrap: 'anywhere'
+            });
+            document.body.appendChild(copyConfirmation);
+        }
+        copyConfirmation.textContent = `Copied: ${value}`;
+        clearTimeout(copyConfirmationTimer);
+        copyConfirmationTimer = setTimeout(() => {
+            copyConfirmation?.remove();
+            copyConfirmation = null;
+            copyConfirmationTimer = null;
+        }, 2500);
     }
 
     function flashButton(button, emoji) {
@@ -369,6 +398,132 @@
 
         window.addEventListener('popstate', scheduleInjectButton);
     }
+
+    // A userscript cannot extend the browser's native menu. Replace it only on
+    // Gerrit change links; Shift+right-click keeps the browser menu available.
+    let contextMenu = null;
+
+    // Relation-chain links contain a slot; textContent on the anchor does not
+    // include the title assigned to that slot from the enclosing component.
+    function renderedText(node) {
+        if (node instanceof HTMLSlotElement) {
+            const assigned = node.assignedNodes({flatten: true});
+            if (assigned.length) return assigned.map(renderedText).join('');
+        }
+        if (node.nodeType === Node.TEXT_NODE) return node.textContent || '';
+        return Array.from(node.childNodes, renderedText).join('');
+    }
+
+    function getChangeLink(event) {
+        const path = event.composedPath();
+        // Gerrit renders related changes as a component whose title is slotted
+        // into an anchor in its shadow root. Its change and href properties also
+        // let us resolve the link when the event targets the slotted content.
+        const related = path.find(node => node instanceof Element &&
+            node.localName === 'gr-related-change');
+        const anchors = path.filter(node => node instanceof HTMLAnchorElement && node.href);
+        if (related) {
+            const anchor = related.shadowRoot?.querySelector('a[href]');
+            if (anchor && !anchors.includes(anchor)) anchors.push(anchor);
+        }
+        const candidates = anchors.map(anchor => ({href: anchor.href, anchor}));
+        if (related?.href) candidates.push({href: related.href, anchor: null});
+
+        for (const {href, anchor} of candidates) {
+            let url;
+            try {
+                url = new URL(href, window.location.href);
+            } catch (_) {
+                continue;
+            }
+            if (url.origin !== window.location.origin) continue;
+            const route = url.hash.startsWith('#/c/') ? url.hash.slice(1) : url.pathname;
+            const match = route.match(/^\/c\/(?:.+?\/\+\/)?(\d+)(?:\/|$)/);
+            if (!match) continue;
+
+            const changeNumber = match[1];
+            const relatedChange = related?.change;
+            let title = relatedChange?.commit?.subject || relatedChange?.subject ||
+                (anchor ? renderedText(anchor) : '') ||
+                related?.querySelector('[slot="name"]')?.textContent || '';
+            title = title.replace(/\s+/g, ' ').trim();
+            // Some change tables link the change number as well as the subject.
+            if (!title || title === changeNumber || /^#?\d+$/.test(title)) {
+                const row = anchor?.closest('tr, [role="row"], gr-change-list-item');
+                const subject = row?.querySelector('.subject a, a.subject, [data-change-subject]');
+                title = subject?.textContent.replace(/\s+/g, ' ').trim() ||
+                    getCachedCommitTitle(changeNumber) || title;
+            }
+            title = cleanCommitTitle(title, changeNumber);
+            if (!title || title === changeNumber || /^#?\d+$/.test(title)) continue;
+            return {url: url.href, changeNumber, title};
+        }
+        return null;
+    }
+
+    function closeContextMenu() {
+        contextMenu?.remove();
+        contextMenu = null;
+    }
+
+    function showContextMenu(event, change) {
+        closeContextMenu();
+        const menu = document.createElement('div');
+        menu.setAttribute('role', 'menu');
+        menu.setAttribute('aria-label', 'Change link actions');
+        Object.assign(menu.style, {
+            position: 'fixed', zIndex: '2147483647', padding: '4px',
+            background: '#fff', color: '#202124', border: '1px solid #dadce0',
+            borderRadius: '6px', boxShadow: '0 4px 12px rgba(0,0,0,.2)',
+            font: '13px Arial, sans-serif'
+        });
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.setAttribute('role', 'menuitem');
+        item.textContent = 'Copy Markdown link';
+        Object.assign(item.style, {
+            display: 'block', border: '0', borderRadius: '3px', padding: '8px 12px',
+            background: 'transparent', color: 'inherit', cursor: 'pointer',
+            font: 'inherit', textAlign: 'left', whiteSpace: 'nowrap'
+        });
+        item.addEventListener('mouseenter', () => { item.style.background = '#e8f0fe'; });
+        item.addEventListener('mouseleave', () => { item.style.background = 'transparent'; });
+        item.addEventListener('click', async () => {
+            const label = `${change.changeNumber} - ${change.title}`;
+            const markdown = `[${escapeMarkdown(label)}](${escapeMarkdownUrl(change.url)})`;
+            try {
+                await navigator.clipboard.writeText(markdown);
+                closeContextMenu();
+                showCopyConfirmation(markdown);
+            } catch (error) {
+                console.error('Could not copy Markdown link:', error);
+                item.textContent = 'Copy failed — try again';
+            }
+        });
+        menu.appendChild(item);
+        document.body.appendChild(menu);
+        contextMenu = menu;
+        menu.style.left = `${Math.max(0, Math.min(event.clientX, window.innerWidth - menu.offsetWidth))}px`;
+        menu.style.top = `${Math.max(0, Math.min(event.clientY, window.innerHeight - menu.offsetHeight))}px`;
+        item.focus();
+    }
+
+    document.addEventListener('contextmenu', (event) => {
+        closeContextMenu();
+        if (event.shiftKey) return;
+        const change = getChangeLink(event);
+        if (!change) return;
+        event.preventDefault();
+        showContextMenu(event, change);
+    }, true);
+    document.addEventListener('pointerdown', (event) => {
+        if (contextMenu && !event.composedPath().includes(contextMenu)) closeContextMenu();
+    }, true);
+    document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') closeContextMenu();
+    }, true);
+    window.addEventListener('scroll', closeContextMenu, true);
+    window.addEventListener('resize', closeContextMenu);
 
     observer = new MutationObserver(() => {
         tryInjectButton();
